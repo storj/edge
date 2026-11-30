@@ -10,8 +10,6 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/spacemonkeygo/monkit/v3"
-
-	"storj.io/edge/pkg/server/gwlog"
 )
 
 var (
@@ -129,12 +127,7 @@ func Metrics(prefix string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		ctx := r.Context()
-		log, ok := gwlog.FromContext(ctx)
-		if !ok {
-			log = gwlog.New()
-			r = r.WithContext(log.WithContext(ctx))
-		}
+		log, r := withRequestLog(r)
 
 		mf := func(name string) measureFunc {
 			return func(code int) {

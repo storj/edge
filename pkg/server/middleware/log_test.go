@@ -15,7 +15,6 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"storj.io/edge/pkg/authclient"
-	"storj.io/edge/pkg/server/gwlog"
 	xhttp "storj.io/minio/cmd/http"
 )
 
@@ -69,9 +68,9 @@ func TestResponsePathsIncluded(t *testing.T) {
 func TestGatewayResponseNoPaths(t *testing.T) {
 	handler := func() http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if log, ok := gwlog.FromContext(r.Context()); ok {
+			if log, ok := RequestLogFromContext(r.Context()); ok {
 				log.RequestID = "ABC123"
-				log.SetTags("error", "error!")
+				log.ErrorMessage = "error!"
 			}
 
 			w.WriteHeader(http.StatusOK)
@@ -99,7 +98,7 @@ func TestGatewayResponseNoPaths(t *testing.T) {
 func TestAccessDetailsLogged(t *testing.T) {
 	handler := func() http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if log, ok := gwlog.FromContext(r.Context()); ok {
+			if log, ok := RequestLogFromContext(r.Context()); ok {
 				log.RequestID = "ABC123"
 			}
 
@@ -141,7 +140,7 @@ func TestAccessDetailsLogged(t *testing.T) {
 func TestGatewayResponsePathsIncluded(t *testing.T) {
 	handler := func() http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if log, ok := gwlog.FromContext(r.Context()); ok {
+			if log, ok := RequestLogFromContext(r.Context()); ok {
 				log.RequestID = "ABC123"
 			}
 
@@ -181,7 +180,7 @@ func TestGatewayLogsObfuscatedRequestMetadata(t *testing.T) {
 	for i, test := range tests {
 		handler := func() http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if log, ok := gwlog.FromContext(r.Context()); ok {
+				if log, ok := RequestLogFromContext(r.Context()); ok {
 					log.RequestID = "ABC123"
 				}
 				w.WriteHeader(http.StatusOK)

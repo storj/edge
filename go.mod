@@ -45,7 +45,7 @@ require (
 	storj.io/dotworld v0.0.0-20210324183515-0d11aeccd840
 	storj.io/drpc v1.1.0
 	storj.io/eventkit v0.0.0-20260707062648-170ec15e6f3f
-	storj.io/gateway v1.11.1-0.20261126150156-15e82e444c3f
+	storj.io/gateway v1.11.1-0.20261130183935-582f0d036e9f
 	storj.io/minio v0.0.0-20261113105205-fed7ec058273
 	storj.io/uplink v1.14.6-0.20261124140257-e38bc6712e6d
 	storj.io/zipper v0.0.0-20261029224715-a167d242e6c3

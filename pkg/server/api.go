@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/amwolff/awsig"
@@ -65,10 +66,38 @@ func registerAPI(log *zap.Logger, r *mux.Router, layer *gw.MultiTenancyLayer, do
 			ExposeHeaders:  []string{"*"},
 		}}},
 		SlowDownRetryAfter: retryAfter,
-	}, api.WithLogger(api.NewZapLogger(log)), api.WithMiddleware(limit))
+	}, api.WithLogger(api.NewZapLogger(log)), api.WithRequestInfo(requestInfo{}), api.WithMiddleware(limit))
 
 	s3API.RegisterHandlers(r)
 	return nil
+}
+
+// requestInfo records what gateway's api package learns about each request in its
+// middleware.RequestLog.
+type requestInfo struct{}
+
+// Started implements api.RequestInfo.
+func (requestInfo) Started(r *http.Request, requestID string) {
+	if log, ok := middleware.RequestLogFromContext(r.Context()); ok {
+		log.RequestID = requestID
+	}
+}
+
+// Routed implements api.RequestInfo.
+func (requestInfo) Routed(r *http.Request, details api.RequestDetails) {
+	if log, ok := middleware.RequestLogFromContext(r.Context()); ok {
+		log.API, log.BucketName, log.ObjectName = details.Operation, details.Bucket, details.Object
+	}
+}
+
+// Failed implements api.RequestInfo.
+func (requestInfo) Failed(r *http.Request, errorCode string, err error) {
+	if log, ok := middleware.RequestLogFromContext(r.Context()); ok {
+		log.ErrorCode = errorCode
+		if err != nil {
+			log.ErrorMessage = strings.ToValidUTF8(err.Error(), "�")
+		}
+	}
 }
 
 // slowDownRetryAfter returns the seconds in STORJ_MINIO_RETRY_AFTER, which minio's handlers also

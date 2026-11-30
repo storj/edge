@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"storj.io/common/testcontext"
-	"storj.io/edge/pkg/server/gwlog"
 )
 
 func TestMetrics(t *testing.T) {
@@ -25,9 +24,9 @@ func TestMetrics(t *testing.T) {
 
 	status := func(code int) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if log, ok := gwlog.FromContext(r.Context()); ok {
+			if log, ok := RequestLogFromContext(r.Context()); ok {
 				log.API = "ListObjects"
-				log.SetTags("error", "error!")
+				log.ErrorMessage = "error!"
 			}
 
 			w.WriteHeader(code)

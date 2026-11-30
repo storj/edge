@@ -12,10 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"storj.io/edge/pkg/server/gwlog"
 	"storj.io/eventkit"
 	"storj.io/eventkit/pb"
-	"storj.io/gateway/api"
 )
 
 type eventRecorder struct {
@@ -52,9 +50,9 @@ func TestCollectEventErrorCode(t *testing.T) {
 	eventkit.DefaultRegistry.AddDestination(&recorder)
 
 	handler := CollectEvent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log, ok := gwlog.FromContext(r.Context())
+		log, ok := RequestLogFromContext(r.Context())
 		require.True(t, ok)
-		log.SetTags(api.ErrorCodeTag, "SlowDown")
+		log.ErrorCode = "SlowDown"
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil))

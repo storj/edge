@@ -309,7 +309,7 @@ require (
 	storj.io/dotworld v0.0.0-20210324183515-0d11aeccd840 // indirect
 	storj.io/drpc v1.1.0 // indirect
 	storj.io/eventkit v0.0.0-20260707062648-170ec15e6f3f // indirect
-	storj.io/gateway v1.11.1-0.20261126150156-15e82e444c3f // indirect
+	storj.io/gateway v1.11.1-0.20261130183935-582f0d036e9f // indirect
 	storj.io/infectious v1.0.1 // indirect
 	storj.io/minmaxheap v0.0.0-20250403032542-1e24a6fe9c16 // indirect
 	storj.io/monkit-jaeger v0.0.0-20261105083904-1200d4f8f72d // indirect

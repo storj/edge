@@ -20,7 +20,6 @@ import (
 	"storj.io/edge/pkg/auth/authdb"
 	"storj.io/edge/pkg/httplog"
 	"storj.io/edge/pkg/httpserver"
-	"storj.io/edge/pkg/server/gwlog"
 )
 
 // LogRequests logs requests.
@@ -59,12 +58,7 @@ func LogResponses(log *zap.Logger, h http.Handler, insecureLogAll bool) http.Han
 			rw := w.(whmon.ResponseWriter)
 			start := time.Now()
 
-			ctx := r.Context()
-			gl, ok := gwlog.FromContext(ctx)
-			if !ok {
-				gl = gwlog.New()
-				r = r.WithContext(gl.WithContext(ctx))
-			}
+			gl, r := withRequestLog(r)
 
 			defer func() {
 				rec := recover()
@@ -104,7 +98,7 @@ func NewLogResponses(log *zap.Logger, insecureLogPaths bool) mux.MiddlewareFunc 
 	}
 }
 
-func logGatewayResponse(log *zap.Logger, r *http.Request, rw whmon.ResponseWriter, gl *gwlog.Log, d time.Duration, insecureLogAll bool) {
+func logGatewayResponse(log *zap.Logger, r *http.Request, rw whmon.ResponseWriter, gl *RequestLog, d time.Duration, insecureLogAll bool) {
 	ce := log.Check(httplog.StatusLevel(rw.StatusCode()), "response")
 	if ce == nil {
 		return
@@ -149,7 +143,7 @@ func logGatewayResponse(log *zap.Logger, r *http.Request, rw whmon.ResponseWrite
 			Producer: "storj.io/edge",
 		}),
 		zap.String("host", r.Host),
-		zap.String("error", gl.TagValue("error")),
+		zap.String("error", gl.ErrorMessage),
 		zap.String("request_id", requestid.FromContext(r.Context())),
 		zap.String("amz_request_id", gl.RequestID),
 		zap.String("public_project_id", publicProjectID),

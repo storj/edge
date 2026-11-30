@@ -7,7 +7,6 @@ import (
 	"context"
 	"net/http"
 
-	miniogo "github.com/minio/minio-go/v7"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/zeebo/errs"
 
@@ -17,16 +16,12 @@ import (
 	"storj.io/common/storj"
 	"storj.io/common/useragent"
 	"storj.io/common/version"
-	"storj.io/edge/pkg/server/gwlog"
 	"storj.io/edge/pkg/server/middleware"
+	"storj.io/gateway/api/apierr"
 	"storj.io/gateway/api/objectlayer"
 	"storj.io/gateway/miniogw"
 	"storj.io/gateway/miniogw/minioobjectlayer"
 	minio "storj.io/minio/cmd"
-	"storj.io/minio/cmd/logger"
-	objectlock "storj.io/minio/pkg/bucket/object/lock"
-	"storj.io/minio/pkg/bucket/versioning"
-	"storj.io/minio/pkg/event"
 	"storj.io/minio/pkg/tags"
 	"storj.io/uplink"
 	"storj.io/uplink/private/project"
@@ -43,10 +38,10 @@ var (
 	ErrAccessGrant = errs.Class("access grant")
 
 	// ErrAccessKeyEmpty occurs when no access key could be found in the request.
-	ErrAccessKeyEmpty = miniogo.ErrorResponse{
-		Code:       "AccessKeyEmpty",
-		StatusCode: http.StatusUnauthorized,
-		Message:    "Access key is empty.",
+	ErrAccessKeyEmpty = apierr.Response{
+		Code:           "AccessKeyEmpty",
+		Description:    "Access key is empty.",
+		HTTPStatusCode: http.StatusUnauthorized,
 	}
 )
 
@@ -84,49 +79,11 @@ type MultiTenancyLayer struct {
 	config uplink.Config
 }
 
-// log all errors and relevant request information.
+// log records err for a request that minio's handlers serve, see recordMinioRequest, and returns
+// it. gateway's api package tells edge's RequestInfo about the error it answers instead.
 func (l *MultiTenancyLayer) log(ctx context.Context, err error) error {
-	reqInfo := logger.GetReqInfo(ctx)
-	if reqInfo == nil {
-		mon.Event("multi_tenant_layer_error_not_logged")
-		return err
-	}
-
-	if err != nil {
-		reqInfo.SetTags("error", err.Error())
-	}
-
-	// logger.GetReqInfo(ctx) will get the ReqInfo from context minio created as
-	// a copy of the parent request context. Our logging/metrics middleware can
-	// only see the parent context without the ReqInfo value, so in order for it
-	// to get at the ReqInfo data, we copy it to a separate log value both this
-	// gateway and our middleware can see, one that was set in context from the
-	// middleware itself, and so is accessible here. The alternative to this was
-	// to modify minio to avoid creating a ReqInfo and use the same reference of
-	// a ReqInfo that was set in our middleware, but we want to avoid modifying
-	// minio as much as we can help it. Gateway's api package fills in the
-	// middleware's ReqInfo itself, so there's nothing to copy.
-	if log, ok := gwlog.FromContext(ctx); ok && log.ReqInfo != reqInfo {
-		copyReqInfo(log, reqInfo)
-	}
-
+	recordMinioRequest(ctx, err)
 	return err
-}
-
-func copyReqInfo(dst *gwlog.Log, src *logger.ReqInfo) {
-	dst.RemoteHost = src.RemoteHost
-	dst.Host = src.Host
-	dst.UserAgent = src.UserAgent
-	dst.DeploymentID = src.DeploymentID
-	dst.RequestID = src.RequestID
-	dst.API = src.API
-	dst.BucketName = src.BucketName
-	dst.ObjectName = src.ObjectName
-	dst.AccessKey = src.AccessKey
-
-	for _, tag := range src.GetTags() {
-		dst.SetTags(tag.Key, tag.Val)
-	}
 }
 
 // Shutdown is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).Shutdown.
@@ -153,7 +110,7 @@ func (l *MultiTenancyLayer) StorageInfo(ctx context.Context) (minio.StorageInfo,
 }
 
 // MakeBucketWithLocation is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).MakeBucketWithLocation.
-func (l *MultiTenancyLayer) MakeBucketWithLocation(ctx context.Context, bucket string, opts minio.BucketOptions) error {
+func (l *MultiTenancyLayer) MakeBucketWithLocation(ctx context.Context, bucket string, opts objectlayer.BucketOptions) error {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -165,20 +122,20 @@ func (l *MultiTenancyLayer) MakeBucketWithLocation(ctx context.Context, bucket s
 }
 
 // GetBucketInfo is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetBucketInfo.
-func (l *MultiTenancyLayer) GetBucketInfo(ctx context.Context, bucket string) (bucketInfo minio.BucketInfo, err error) {
+func (l *MultiTenancyLayer) GetBucketInfo(ctx context.Context, bucket string) (bucketInfo objectlayer.BucketInfo, err error) {
 	creds := getCredentials(ctx)
 
 	// Some S3 (like AWS S3) implementations allow anonymous checks for
 	// bucket existence, but we explicitly forbid those and return
-	// `minio.NotImplemented`, which seems to be the most appropriate
+	// `objectlayer.NotImplemented`, which seems to be the most appropriate
 	// response in this case.
 	if creds.AccessGrant == "" {
-		return minio.BucketInfo{}, minio.NotImplemented{Message: "GetBucketInfo (anonymous)"}
+		return objectlayer.BucketInfo{}, objectlayer.NotImplemented{Message: "GetBucketInfo (anonymous)"}
 	}
 
 	project, credsInfo, err := l.parseCredentials(ctx, creds)
 	if err != nil {
-		return minio.BucketInfo{}, err
+		return objectlayer.BucketInfo{}, err
 	}
 
 	defer func() { err = errs.Combine(err, project.Close()) }()
@@ -201,7 +158,7 @@ func (l *MultiTenancyLayer) GetBucketLocation(ctx context.Context, bucketName st
 }
 
 // GetBucketVersioning retrieves versioning configuration of a bucket.
-func (l *MultiTenancyLayer) GetBucketVersioning(ctx context.Context, bucket string) (versioning *versioning.Versioning, err error) {
+func (l *MultiTenancyLayer) GetBucketVersioning(ctx context.Context, bucket string) (versioning *objectlayer.Versioning, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -214,7 +171,7 @@ func (l *MultiTenancyLayer) GetBucketVersioning(ctx context.Context, bucket stri
 }
 
 // SetBucketVersioning enables versioning on a bucket.
-func (l *MultiTenancyLayer) SetBucketVersioning(ctx context.Context, bucket string, v *versioning.Versioning) error {
+func (l *MultiTenancyLayer) SetBucketVersioning(ctx context.Context, bucket string, v *objectlayer.Versioning) error {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -227,7 +184,7 @@ func (l *MultiTenancyLayer) SetBucketVersioning(ctx context.Context, bucket stri
 }
 
 // GetBucketTagging is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetBucketTagging.
-func (l *MultiTenancyLayer) GetBucketTagging(ctx context.Context, bucket string) (*tags.Tags, error) {
+func (l *MultiTenancyLayer) GetBucketTagging(ctx context.Context, bucket string) (objectlayer.Tags, error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -240,7 +197,7 @@ func (l *MultiTenancyLayer) GetBucketTagging(ctx context.Context, bucket string)
 }
 
 // SetBucketTagging is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).SetBucketTagging.
-func (l *MultiTenancyLayer) SetBucketTagging(ctx context.Context, bucket string, tags *tags.Tags) error {
+func (l *MultiTenancyLayer) SetBucketTagging(ctx context.Context, bucket string, tags objectlayer.Tags) error {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -253,7 +210,7 @@ func (l *MultiTenancyLayer) SetBucketTagging(ctx context.Context, bucket string,
 }
 
 // ListBuckets is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).ListBuckets.
-func (l *MultiTenancyLayer) ListBuckets(ctx context.Context) (buckets []minio.BucketInfo, err error) {
+func (l *MultiTenancyLayer) ListBuckets(ctx context.Context) (buckets []objectlayer.BucketInfo, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -304,10 +261,10 @@ func (l *MultiTenancyLayer) DeleteBucket(ctx context.Context, bucket string, for
 }
 
 // GetObjectLockConfig is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetObjectLockConfig.
-func (l *MultiTenancyLayer) GetObjectLockConfig(ctx context.Context, bucket string) (objectLockConfig *objectlock.Config, err error) {
+func (l *MultiTenancyLayer) GetObjectLockConfig(ctx context.Context, bucket string) (objectLockConfig *objectlayer.ObjectLockConfig, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
-		return &objectlock.Config{}, err
+		return &objectlayer.ObjectLockConfig{}, err
 	}
 
 	defer func() { err = errs.Combine(err, project.Close()) }()
@@ -317,7 +274,7 @@ func (l *MultiTenancyLayer) GetObjectLockConfig(ctx context.Context, bucket stri
 }
 
 // SetObjectLockConfig is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).SetObjectLockConfig.
-func (l *MultiTenancyLayer) SetObjectLockConfig(ctx context.Context, bucket string, config *objectlock.Config) (err error) {
+func (l *MultiTenancyLayer) SetObjectLockConfig(ctx context.Context, bucket string, config *objectlayer.ObjectLockConfig) (err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -334,7 +291,7 @@ func (l *MultiTenancyLayer) IsNotificationSupported() bool {
 }
 
 // GetBucketNotificationConfig is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetBucketNotificationConfig.
-func (l *MultiTenancyLayer) GetBucketNotificationConfig(ctx context.Context, bucket string) (config *event.Config, err error) {
+func (l *MultiTenancyLayer) GetBucketNotificationConfig(ctx context.Context, bucket string) (config *objectlayer.EventConfig, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -347,7 +304,7 @@ func (l *MultiTenancyLayer) GetBucketNotificationConfig(ctx context.Context, buc
 }
 
 // SetBucketNotificationConfig is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).SetBucketNotificationConfig.
-func (l *MultiTenancyLayer) SetBucketNotificationConfig(ctx context.Context, bucket string, config *event.Config) (err error) {
+func (l *MultiTenancyLayer) SetBucketNotificationConfig(ctx context.Context, bucket string, config *objectlayer.EventConfig) (err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -359,7 +316,7 @@ func (l *MultiTenancyLayer) SetBucketNotificationConfig(ctx context.Context, buc
 }
 
 // GetObjectLegalHold is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetObjectLegalHold.
-func (l *MultiTenancyLayer) GetObjectLegalHold(ctx context.Context, bucket, object, version string) (_ *objectlock.ObjectLegalHold, err error) {
+func (l *MultiTenancyLayer) GetObjectLegalHold(ctx context.Context, bucket, object, version string) (_ *objectlayer.ObjectLegalHold, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -373,7 +330,7 @@ func (l *MultiTenancyLayer) GetObjectLegalHold(ctx context.Context, bucket, obje
 }
 
 // SetObjectLegalHold is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).SetObjectLegalHold.
-func (l *MultiTenancyLayer) SetObjectLegalHold(ctx context.Context, bucket, object, version string, lh *objectlock.ObjectLegalHold) (err error) {
+func (l *MultiTenancyLayer) SetObjectLegalHold(ctx context.Context, bucket, object, version string, lh *objectlayer.ObjectLegalHold) (err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return err
@@ -385,7 +342,7 @@ func (l *MultiTenancyLayer) SetObjectLegalHold(ctx context.Context, bucket, obje
 }
 
 // GetObjectRetention is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetObjectRetention.
-func (l *MultiTenancyLayer) GetObjectRetention(ctx context.Context, bucket, object, version string) (_ *objectlock.ObjectRetention, err error) {
+func (l *MultiTenancyLayer) GetObjectRetention(ctx context.Context, bucket, object, version string) (_ *objectlayer.ObjectRetention, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -450,7 +407,7 @@ func (l *MultiTenancyLayer) ListObjectVersions(ctx context.Context, bucket, pref
 }
 
 // GetObjectNInfo is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).GetObjectNInfo.
-func (l *MultiTenancyLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *minio.HTTPRangeSpec, h http.Header, lockType minio.LockType, opts objectlayer.ObjectOptions) (reader *objectlayer.GetObjectReader, err error) {
+func (l *MultiTenancyLayer) GetObjectNInfo(ctx context.Context, bucket, object string, rs *objectlayer.HTTPRangeSpec, h http.Header, lockType objectlayer.LockType, opts objectlayer.ObjectOptions) (reader *objectlayer.GetObjectReader, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, err
@@ -480,7 +437,7 @@ func (l *MultiTenancyLayer) GetObjectInfo(ctx context.Context, bucket, object st
 }
 
 // PutObject is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).PutObject.
-func (l *MultiTenancyLayer) PutObject(ctx context.Context, bucket, object string, data *minio.PutObjReader, opts objectlayer.ObjectOptions) (objInfo objectlayer.ObjectInfo, err error) {
+func (l *MultiTenancyLayer) PutObject(ctx context.Context, bucket, object string, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (objInfo objectlayer.ObjectInfo, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return objectlayer.ObjectInfo{}, err
@@ -520,7 +477,7 @@ func (l *MultiTenancyLayer) DeleteObject(ctx context.Context, bucket, object str
 }
 
 // DeleteObjects is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).DeleteObjects.
-func (l *MultiTenancyLayer) DeleteObjects(ctx context.Context, bucket string, objects []minio.ObjectToDelete, opts objectlayer.ObjectOptions) (deleted []minio.DeletedObject, deleteErrors []minio.DeleteObjectsError, err error) {
+func (l *MultiTenancyLayer) DeleteObjects(ctx context.Context, bucket string, objects []objectlayer.ObjectToDelete, opts objectlayer.ObjectOptions) (deleted []objectlayer.DeletedObject, deleteErrors []objectlayer.DeleteObjectsError, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return nil, nil, err
@@ -572,7 +529,7 @@ func (l *MultiTenancyLayer) CopyObjectPart(ctx context.Context, srcBucket, srcOb
 }
 
 // PutObjectPart is a multi-tenant wrapping of storj.io/gateway.(*gatewayLayer).PutObjectPart.
-func (l *MultiTenancyLayer) PutObjectPart(ctx context.Context, bucket, object, uploadID string, partID int, data *minio.PutObjReader, opts objectlayer.ObjectOptions) (info objectlayer.PartInfo, err error) {
+func (l *MultiTenancyLayer) PutObjectPart(ctx context.Context, bucket, object, uploadID string, partID int, data *objectlayer.PutObjReader, opts objectlayer.ObjectOptions) (info objectlayer.PartInfo, err error) {
 	project, credsInfo, err := l.parseCredentials(ctx, getCredentials(ctx))
 	if err != nil {
 		return objectlayer.PartInfo{}, err
@@ -731,17 +688,17 @@ func (l *MultiTenancyLayer) setupProject(ctx context.Context, access *uplink.Acc
 
 func getUserAgent(ctx context.Context) string {
 	userAgent := gatewayUserAgent
-	reqInfo := logger.GetReqInfo(ctx)
-	if reqInfo == nil {
+	log, ok := middleware.RequestLogFromContext(ctx)
+	if !ok {
 		return userAgent
 	}
 
-	if reqInfo.UserAgent != "" {
-		_, err := useragent.ParseEntries([]byte(reqInfo.UserAgent))
+	if log.UserAgent != "" {
+		_, err := useragent.ParseEntries([]byte(log.UserAgent))
 		if err != nil {
 			return userAgent
 		}
-		userAgent = reqInfo.UserAgent + " " + userAgent
+		userAgent = log.UserAgent + " " + userAgent
 	}
 	return userAgent
 }

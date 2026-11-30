@@ -24,9 +24,7 @@ import (
 	"storj.io/common/uuid"
 	"storj.io/edge/pkg/accesslogs"
 	"storj.io/edge/pkg/authclient"
-	"storj.io/edge/pkg/server/gwlog"
 	"storj.io/edge/pkg/serveraccesslogs"
-	"storj.io/minio/cmd/logger"
 	"storj.io/uplink"
 )
 
@@ -294,9 +292,9 @@ func TestProcessLogEntry(t *testing.T) {
 	accessLogHandler := AccessLog(log, p, config)
 
 	testHandler := accessKeyHandler(accessLogHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gl, ok := gwlog.FromContext(r.Context())
+		gl, ok := RequestLogFromContext(r.Context())
 		if !ok {
-			gl = gwlog.New()
+			gl = NewRequestLog(r)
 		}
 
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -354,13 +352,11 @@ func TestPopulateLogEntry(t *testing.T) {
 		time, err := time.Parse(time.RFC3339, "2024-12-21T13:45:10Z")
 		require.NoError(t, err)
 
-		entry := populateLogEntry(r.WithContext(context.WithValue(ctx, credentialsCV{}, &credentials)), rw, time, &gwlog.Log{
-			ReqInfo: &logger.ReqInfo{
-				BucketName: "test-bucket",
-				ObjectName: "test-object",
-				RequestID:  "123",
-				API:        "GetObject",
-			},
+		entry := populateLogEntry(r.WithContext(context.WithValue(ctx, credentialsCV{}, &credentials)), rw, time, &RequestLog{
+			BucketName: "test-bucket",
+			ObjectName: "test-object",
+			RequestID:  "123",
+			API:        "GetObject",
 		})
 
 		assert.Equal(t, "05060700-0000-0000-0000-000000000000", entry.BucketOwner)

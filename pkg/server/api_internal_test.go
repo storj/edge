@@ -4,6 +4,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amwolff/awsig"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
 
-	"storj.io/edge/pkg/server/gwlog"
-	"storj.io/gateway/api"
+	"storj.io/edge/pkg/server/middleware"
 )
 
 func TestSlowDownRetryAfter(t *testing.T) {
@@ -40,13 +41,14 @@ func TestSlowDownRetryAfter(t *testing.T) {
 }
 
 // TestAPIFillsInLog checks that a request that fails before reaching the object layer is logged
-// with its operation, bucket, object and error code.
+// with its operation, bucket, object and error.
 func TestAPIFillsInLog(t *testing.T) {
 	router := mux.NewRouter()
 	require.NoError(t, registerAPI(zaptest.NewLogger(t), router, nil, nil, nil, 1))
 
-	log := gwlog.New()
-	req := httptest.NewRequestWithContext(log.WithContext(t.Context()), http.MethodGet, "/bucket/key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil)
+	log := middleware.NewRequestLog(req)
+	req = req.WithContext(log.WithContext(req.Context()))
 	now := time.Now().UTC()
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/"+now.Format("20060102")+"/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="+strings.Repeat("0", 64))
 	req.Header.Set("X-Amz-Date", now.Format("20060102T150405Z"))
@@ -59,5 +61,16 @@ func TestAPIFillsInLog(t *testing.T) {
 	require.Equal(t, "bucket", log.BucketName)
 	require.Equal(t, "key", log.ObjectName)
 	require.Equal(t, rec.Header().Get("X-Amz-Request-Id"), log.RequestID)
-	require.Equal(t, "InvalidAccessKeyId", log.TagValue(api.ErrorCodeTag))
+	require.Equal(t, "InvalidAccessKeyId", log.ErrorCode)
+	require.Equal(t, awsig.ErrInvalidAccessKeyID.Error(), log.ErrorMessage)
+}
+
+// TestRequestInfoErrorMessage checks that an error that includes untrusted input, such as an object
+// key, is recorded as valid UTF-8.
+func TestRequestInfoErrorMessage(t *testing.T) {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil)
+	log := middleware.NewRequestLog(r)
+	requestInfo{}.Failed(r.WithContext(log.WithContext(r.Context())), "NoSuchKey", errors.New("bad-key-\xff\xfe"))
+	require.Equal(t, "NoSuchKey", log.ErrorCode)
+	require.Equal(t, "bad-key-\ufffd", log.ErrorMessage)
 }

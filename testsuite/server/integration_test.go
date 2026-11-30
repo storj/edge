@@ -1137,12 +1137,11 @@ func TestUploadDownload(t *testing.T) {
 		{ // GetBucketLocation
 			_, err = client.GetBucketLocation(ctx, "bucket-without-location-set")
 			require.True(t, minioclient.MinioError.Has(err))
-			require.ErrorAs(t, err, &minio.ErrorResponse{
-				StatusCode: 404,
-				Code:       "NoSuchBucket",
-				Message:    "The specified bucket does not exist.",
-				BucketName: "bucket-without-location-set",
-			})
+			var errResp minio.ErrorResponse
+			require.ErrorAs(t, err, &errResp)
+			require.Equal(t, http.StatusNotFound, errResp.StatusCode)
+			require.Equal(t, "NoSuchBucket", errResp.Code)
+			require.Equal(t, "bucket-without-location-set", errResp.BucketName)
 
 			// MinIO's SDK will cache the newly created bucket's location, and
 			// since we make it with an empty location for which it will supply

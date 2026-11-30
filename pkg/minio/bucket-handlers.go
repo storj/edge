@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"storj.io/edge/pkg/server/gw"
+	"storj.io/gateway/miniogw/minioobjectlayer"
 	"storj.io/minio/cmd"
 	"storj.io/minio/cmd/logger"
 	"storj.io/minio/pkg/bucket/policy"
@@ -33,7 +34,7 @@ func newListBucketsWithAttributionHandler(layer *gw.MultiTenancyLayer, handlers 
 
 		buckets, err := layer.ListBucketsWithAttribution(ctx)
 		if err != nil {
-			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, err), r.URL, false)
+			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, minioobjectlayer.ToMinioError(err)), r.URL, false)
 			return
 		}
 
@@ -68,7 +69,7 @@ func newGetBucketLocationHandler(layer *gw.MultiTenancyLayer, handlers *cmd.Obje
 
 		location, err := layer.GetBucketLocation(ctx, bucket)
 		if err != nil {
-			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, err), r.URL, false)
+			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, minioobjectlayer.ToMinioError(err)), r.URL, false)
 			return
 		}
 
@@ -105,7 +106,7 @@ func newListLicensesHandler(layer *gw.MultiTenancyLayer, handlers *cmd.ObjectAPI
 
 		licenses, err := layer.ListLicenses(ctx, bucket, licenseType)
 		if err != nil {
-			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, err), r.URL, false)
+			cmd.WriteErrorResponse(ctx, w, cmd.ToAPIError(ctx, minioobjectlayer.ToMinioError(err)), r.URL, false)
 			return
 		}
 

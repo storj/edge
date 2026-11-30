@@ -23,7 +23,6 @@ import (
 	"storj.io/common/uuid"
 	"storj.io/edge/pkg/accesslogs"
 	"storj.io/edge/pkg/httpserver"
-	"storj.io/edge/pkg/server/gwlog"
 	"storj.io/edge/pkg/serveraccesslogs"
 	"storj.io/uplink"
 )
@@ -58,11 +57,7 @@ func AccessLog(log *zap.Logger, p *accesslogs.Processor, config AccessLogConfig)
 		return whmon.MonitorResponse(whroute.HandlerFunc(h, func(w http.ResponseWriter, r *http.Request) {
 			rw := w.(whmon.ResponseWriter)
 			startTime := time.Now()
-			gl, ok := gwlog.FromContext(r.Context())
-			if !ok {
-				gl = gwlog.New()
-				r = r.WithContext(gl.WithContext(r.Context()))
-			}
+			gl, r := withRequestLog(r)
 
 			h.ServeHTTP(w, r)
 
@@ -170,7 +165,7 @@ func SerializeAccessLogConfig(config AccessLogConfig) ([]string, error) {
 	return ret, nil
 }
 
-func populateLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.Time, gl *gwlog.Log) serveraccesslogs.S3EntryOptions {
+func populateLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.Time, gl *RequestLog) serveraccesslogs.S3EntryOptions {
 	// todo: set the right object size based on request type.
 	// S3 sets it as the part size if a part upload request, otherwise total object size for get, put, head object requests.
 	entryOptions := serveraccesslogs.S3EntryOptions{
@@ -184,7 +179,7 @@ func populateLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.T
 		Key:                gl.ObjectName,
 		RequestURI:         fmt.Sprintf("%s %s %s", r.Method, r.RequestURI, "HTTP/1.1"),
 		HTTPStatus:         rw.StatusCode(),
-		ErrorCode:          gl.TagValue("error"),
+		ErrorCode:          gl.ErrorMessage,
 		BytesSent:          rw.Written(),
 		ObjectSize:         nil,
 		TotalTime:          time.Since(startTime) / time.Millisecond,
@@ -233,6 +228,6 @@ func populateLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.T
 	return entryOptions
 }
 
-func extractLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.Time, gl *gwlog.Log) *serveraccesslogs.S3Entry {
+func extractLogEntry(r *http.Request, rw whmon.ResponseWriter, startTime time.Time, gl *RequestLog) *serveraccesslogs.S3Entry {
 	return serveraccesslogs.NewS3Entry(populateLogEntry(r, rw, startTime, gl))
 }
