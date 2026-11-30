@@ -133,9 +133,6 @@ client.satellite-identities.key-paths: ""
 # tells libuplink to perform in-memory encoding on file upload
 # encode-in-memory: true
 
-# (experimental) serve S3 requests with gateway's api package instead of minio's handlers
-# experimental-api: false
-
 # maximum time to wait for the next request
 # idle-timeout: 1m0s
 
@@ -189,6 +186,9 @@ client.satellite-identities.key-paths: ""
 
 # how frequently to send up telemetry. Ignored for certain applications.
 # metrics.interval: 1m0s
+
+# serve S3 requests with gateway's new api package instead of minio's handlers
+# new-api: false
 
 # comma-separated optional domain suffixes to serve on, certificate errors are not fatal
 # optional-domain-name: ""

@@ -1914,30 +1914,30 @@ func runTest(
 	test func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gateway *server.Peer, auth *auth.Peer, creds register.Credentials),
 ) {
 	for _, mode := range []struct {
-		name            string
-		experimentalAPI bool
+		name   string
+		newAPI bool
 	}{
 		{name: "minio"},
-		{name: "api", experimentalAPI: true},
+		{name: "api", newAPI: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			runTestWithAPI(t, planetConfig, mode.experimentalAPI, prepare, test)
+			runTestWithAPI(t, planetConfig, mode.newAPI, prepare, test)
 		})
 	}
 }
 
-// runTestWithAPI is runTest for minio's handlers or, with experimentalAPI, gateway's api package.
+// runTestWithAPI is runTest for minio's handlers or, with newAPI, gateway's api package.
 func runTestWithAPI(
 	t *testing.T,
 	planetConfig testplanet.Config,
-	experimentalAPI bool,
+	newAPI bool,
 	prepare func(ctx *testcontext.Context, planet *testplanet.Planet, gwConfig *server.Config),
 	test func(ctx *testcontext.Context, t *testing.T, planet *testplanet.Planet, gateway *server.Peer, auth *auth.Peer, creds register.Credentials),
 ) {
 	testplanet.Run(t, planetConfig, func(t *testing.T, ctx *testcontext.Context, planet *testplanet.Planet) {
 		var gwConfig server.Config
 		cfgstruct.Bind(&pflag.FlagSet{}, &gwConfig, cfgstruct.UseTestDefaults())
-		gwConfig.ExperimentalAPI = experimentalAPI
+		gwConfig.NewAPI = newAPI
 
 		var authConfig auth.Config
 		cfgstruct.Bind(&pflag.FlagSet{}, &authConfig, cfgstruct.UseTestDefaults())

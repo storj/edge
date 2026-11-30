@@ -141,7 +141,7 @@ func New(config Config, log *zap.Logger, corsAllowedOrigins []string,
 		return nil, err
 	}
 
-	if config.ExperimentalAPI {
+	if config.NewAPI {
 		if err := registerAPI(log, r, layer, dedupedDomains, corsAllowedOrigins, concurrentAllowed); err != nil {
 			return nil, err
 		}
@@ -172,7 +172,7 @@ func New(config Config, log *zap.Logger, corsAllowedOrigins []string,
 	r.Use(middleware.AccessLog(log, processor, accessLogsConfigs))
 
 	// minio's global handlers check requests for minio's handlers.
-	if !config.ExperimentalAPI {
+	if !config.NewAPI {
 		for i, m := range cmd.GlobalHandlers {
 			r.Use(middleware.MonitorMinioGlobalHandler(i, m))
 		}
