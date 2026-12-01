@@ -224,7 +224,7 @@ func New(log *zap.Logger, handler http.Handler, decisionFunc CertMagicOnDemandDe
 
 	listener, err := net.Listen("tcp", config.Address)
 	if err != nil {
-		return nil, errs.New("unable to listen on %s: %v", config.Address, err)
+		return nil, errs.New("unable to listen on %s: %w", config.Address, err)
 	}
 
 	var (
@@ -234,13 +234,13 @@ func New(log *zap.Logger, handler http.Handler, decisionFunc CertMagicOnDemandDe
 	if tlsConfig != nil {
 		listenerTLS, err = net.Listen("tcp", config.AddressTLS)
 		if err != nil {
-			return nil, errs.New("unable to listen on %s: %v", config.AddressTLS, err)
+			return nil, errs.New("unable to listen on %s: %w", config.AddressTLS, err)
 		}
 
 		if config.ProxyAddressTLS != "" {
 			proxyListener, err := net.Listen("tcp", config.ProxyAddressTLS)
 			if err != nil {
-				return nil, errs.New("unable to listen on %s: %v", config.ProxyAddressTLS, err)
+				return nil, errs.New("unable to listen on %s: %w", config.ProxyAddressTLS, err)
 			}
 
 			proxyListenerTLS = &proxyproto.Listener{
