@@ -22,6 +22,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -732,67 +733,76 @@ func runEnvironment(t *testing.T, ctx *testcontext.Context, config environmentCo
 	pebbleListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	// todo: we need to know the port up-front, because configureCertMagic()
-	// looks at config.AddressTLS in order to determine AltTLSALPNPort.
-	// If we tell the peer to listen on a random port with :0 then
-	// AltTLSALPNPort is set to 0 because configureCertMagic only sees ":0"
-	// instead of the randomly bound port. CertMagic will then attempt to start
-	// a new listener on port 443 by default, which is not what we want.
-	// We could change the peer to create the listener first and pass it
-	// through to configureCertMagic() but until then we'll do this hacky
-	// way of getting a random port by opening then closing a listener.
-	tempListener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addressTLS := tempListener.Addr().String()
-	require.NoError(t, tempListener.Close())
-
 	issuerURL := fmt.Sprintf("https://%s/dir", lookupHost(t, pebbleDomain, pebbleListener.Addr().String()))
 
-	linksharingConfig := linksharing.Config{
-		Server: httpserver.Config{
-			Address:    "127.0.0.1:0",
-			AddressTLS: addressTLS,
-			TLSConfig: &httpserver.TLSConfig{
-				CertMagic:      true,
-				CertMagicEmail: "test@email.com",
-				CertMagicTestIssuer: &httpserver.TestIssuerConfig{
-					CA:              issuerURL,
-					CertificatePath: caCertPath,
-					Resolver:        dnsSrv.LocalAddr().String(),
-				},
-				CertMagicKeyFile: config.gcsKeyPath,
-				CertMagicBucket:  config.gcsBucketName,
-				TierService: tierquery.Config{
-					Identity:        identityConfig,
-					CacheExpiration: 10 * time.Second,
-					CacheCapacity:   10000,
-				},
-				CertMagicPublicURLs: publicURLs,
-				Ctx:                 ctx,
-			},
-			ShutdownTimeout: -1,
-		},
-		Handler: sharing.Config{
-			Assets:       assets.FS(),
-			URLBases:     publicURLs,
-			TXTRecordTTL: 1 * time.Second,
-			AuthServiceConfig: authclient.Config{
-				BaseURL: authServer.URL,
-				Token:   authToken,
-			},
-			DNSServer:     dnsSrv.LocalAddr().String(),
-			ListPageLimit: 1,
-		},
-		ConcurrentRequestLimit: 1000,
-		ShutdownDelay:          -1,
-	}
+	// The TLS address is released before the peer binds it (see below), so another test can take
+	// it in between. The peer is created again on another address then.
+	var peer *linksharing.Peer
+	for attempt := 1; ; attempt++ {
+		// todo: we need to know the port up-front, because configureCertMagic()
+		// looks at config.AddressTLS in order to determine AltTLSALPNPort.
+		// If we tell the peer to listen on a random port with :0 then
+		// AltTLSALPNPort is set to 0 because configureCertMagic only sees ":0"
+		// instead of the randomly bound port. CertMagic will then attempt to start
+		// a new listener on port 443 by default, which is not what we want.
+		// We could change the peer to create the listener first and pass it
+		// through to configureCertMagic() but until then we'll do this hacky
+		// way of getting a random port by opening then closing a listener.
+		tempListener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		addressTLS := tempListener.Addr().String()
+		require.NoError(t, tempListener.Close())
 
-	if config.reconfigure != nil {
-		config.reconfigure(&linksharingConfig)
-	}
+		linksharingConfig := linksharing.Config{
+			Server: httpserver.Config{
+				Address:    "127.0.0.1:0",
+				AddressTLS: addressTLS,
+				TLSConfig: &httpserver.TLSConfig{
+					CertMagic:      true,
+					CertMagicEmail: "test@email.com",
+					CertMagicTestIssuer: &httpserver.TestIssuerConfig{
+						CA:              issuerURL,
+						CertificatePath: caCertPath,
+						Resolver:        dnsSrv.LocalAddr().String(),
+					},
+					CertMagicKeyFile: config.gcsKeyPath,
+					CertMagicBucket:  config.gcsBucketName,
+					TierService: tierquery.Config{
+						Identity:        identityConfig,
+						CacheExpiration: 10 * time.Second,
+						CacheCapacity:   10000,
+					},
+					CertMagicPublicURLs: publicURLs,
+					Ctx:                 ctx,
+				},
+				ShutdownTimeout: -1,
+			},
+			Handler: sharing.Config{
+				Assets:       assets.FS(),
+				URLBases:     publicURLs,
+				TXTRecordTTL: 1 * time.Second,
+				AuthServiceConfig: authclient.Config{
+					BaseURL: authServer.URL,
+					Token:   authToken,
+				},
+				DNSServer:     dnsSrv.LocalAddr().String(),
+				ListPageLimit: 1,
+			},
+			ConcurrentRequestLimit: 1000,
+			ShutdownDelay:          -1,
+		}
 
-	peer, err := linksharing.New(logger.Named("peer"), linksharingConfig)
-	require.NoError(t, err)
+		if config.reconfigure != nil {
+			config.reconfigure(&linksharingConfig)
+		}
+
+		peer, err = linksharing.New(logger.Named("peer"), linksharingConfig)
+		if errs.Is(err, syscall.EADDRINUSE) && attempt < 3 {
+			continue
+		}
+		require.NoError(t, err)
+		break
+	}
 
 	defer ctx.Check(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
