@@ -63,7 +63,7 @@ func registerAPI(log *zap.Logger, r *mux.Router, layer objectlayer.ObjectLayer, 
 		limiter:    limiter,
 		slowDown: apierr.Response{
 			Code:           "SlowDown",
-			Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per credential", config.ConcurrentAllowed),
+			Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per project", config.ConcurrentAllowed),
 			HTTPStatusCode: http.StatusTooManyRequests,
 		},
 	}
