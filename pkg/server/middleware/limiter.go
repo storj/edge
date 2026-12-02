@@ -16,7 +16,7 @@ func NewConcurrentRequestsLimiter(allowed uint, limitFunc func(w http.ResponseWr
 	return NewLimiter(allowed, getLimitKey, limitFunc)
 }
 
-// getLimitKey retrieves a key used to identify the user for limiting requests.
+// getLimitKey retrieves a key used to identify the project for limiting requests.
 func getLimitKey(r *http.Request) (identifier string, err error) {
 	credentials := GetAccess(r.Context())
 	if credentials == nil || credentials.AccessGrant == "" {
