@@ -188,7 +188,7 @@ client.satellite-identities.key-paths: ""
 # metrics.interval: 1m0s
 
 # serve S3 requests with gateway's new api package instead of minio's handlers
-# new-api: false
+# new-api: true
 
 # comma-separated optional domain suffixes to serve on, certificate errors are not fatal
 # optional-domain-name: ""
