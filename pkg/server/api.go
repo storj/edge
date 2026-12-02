@@ -42,7 +42,7 @@ func registerAPI(log *zap.Logger, r *mux.Router, layer *gw.MultiTenancyLayer, do
 	limiter := middleware.NewConcurrentRequestsLimiter(concurrentAllowed, func(w http.ResponseWriter, r *http.Request) {
 		s3API.WriteErrorResponse(w, r, apierr.Response{
 			Code:           "SlowDown",
-			Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per credential", concurrentAllowed),
+			Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per project", concurrentAllowed),
 			HTTPStatusCode: http.StatusTooManyRequests,
 		})
 	})
