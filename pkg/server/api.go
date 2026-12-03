@@ -20,7 +20,6 @@ import (
 	"storj.io/edge/pkg/authclient"
 	"storj.io/edge/pkg/errdata"
 	"storj.io/edge/pkg/httpserver"
-	"storj.io/edge/pkg/minio"
 	"storj.io/edge/pkg/server/middleware"
 	"storj.io/gateway/api"
 	"storj.io/gateway/api/apierr"
@@ -28,6 +27,16 @@ import (
 )
 
 const defaultSlowDownRetryAfter = 12 * time.Second
+
+var corsAllowedMethods = []string{
+	http.MethodGet,
+	http.MethodPut,
+	http.MethodHead,
+	http.MethodPost,
+	http.MethodDelete,
+	http.MethodOptions,
+	http.MethodPatch,
+}
 
 // limitedOperations are the operations whose concurrency is limited per credential.
 var limitedOperations = []string{"GetObject", "PutObject", "UploadPart", "PostObject"}
@@ -94,7 +103,7 @@ func registerAPI(log *zap.Logger, r *mux.Router, layer objectlayer.ObjectLayer, 
 		Domains: config.Domains,
 		CORS: &api.CORSConfiguration{Rules: []api.CORSRule{{
 			AllowedHeaders: []string{"*"},
-			AllowedMethods: minio.CorsAllowedMethods,
+			AllowedMethods: corsAllowedMethods,
 			AllowedOrigins: config.CORSAllowedOrigins,
 			ExposeHeaders:  []string{"*"},
 		}}},
