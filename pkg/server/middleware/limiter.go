@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/spacemonkeygo/monkit/v3"
+
 	"storj.io/common/grant"
 )
 
@@ -18,7 +20,11 @@ func NewConcurrentRequestsLimiter(allowed uint, limitFunc func(w http.ResponseWr
 
 // getLimitKey retrieves a key used to identify the user for limiting requests.
 func getLimitKey(r *http.Request) (identifier string, err error) {
-	credentials := GetAccess(r.Context())
+	return LimitKey(GetAccess(r.Context()))
+}
+
+// LimitKey returns the key that identifies the user of credentials for limiting requests.
+func LimitKey(credentials *Credentials) (identifier string, err error) {
 	if credentials == nil || credentials.AccessGrant == "" {
 		return "", ParseV4CredentialError.New("missing access grant")
 	}
@@ -44,7 +50,7 @@ type Limiter struct {
 	limitFunc func(w http.ResponseWriter, r *http.Request)
 
 	limits map[string]uint
-	m      sync.RWMutex
+	m      sync.Mutex
 }
 
 // NewLimiter constructs a concurrency Limiter. Error and Limit functions are user defined
@@ -58,34 +64,55 @@ func NewLimiter(allowed uint, keyFunc func(*http.Request) (string, error), limit
 	}
 }
 
+// limitFunc is looked up once because a lookup by name builds the name each time. It's
+// looked up on first use, so Limit's stats only appear once something is limited.
+var limitFunc = sync.OnceValue(func() *monkit.Func { return mon.FuncNamed("Limit") })
+
+// LimitFunc returns the monkit function whose task Limit runs each request under, for callers
+// that limit with Acquire and Release instead.
+func LimitFunc() *monkit.Func {
+	return limitFunc()
+}
+
 // Limit applies per-key request concurrency limiting as an HTTP middleware.
 func (l *Limiter) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var err error
 		ctx := r.Context()
-		defer mon.TaskNamed("Limit")(&ctx)(&err)
+		defer limitFunc().Task(&ctx)(&err)
 		key, err := l.keyFunc(r)
 		if err != nil {
 			// its easiest to let other parts of the code handle auth errors
 			// we do want to continue rate limiting all unauthorized users
 			key = ""
 		}
-		l.m.Lock()
-		l.limits[key]++
-		l.m.Unlock()
-		l.m.RLock()
-		if l.limits[key] > l.allowed {
-			l.m.RUnlock()
+		ok := l.Acquire(key)
+		defer l.Release(key)
+		if !ok {
 			l.limitFunc(w, r)
-		} else {
-			l.m.RUnlock()
-			next.ServeHTTP(w, r)
+			return
 		}
-		l.m.Lock()
-		l.limits[key]--
-		if l.limits[key] == 0 {
-			delete(l.limits, key)
-		}
-		l.m.Unlock()
+		next.ServeHTTP(w, r)
 	})
+}
+
+// Acquire counts a request for key and reports whether it's within the limit. Release must
+// follow either way, so a request that's turned away still counts until it's answered.
+// Acquire and Release use neither the key function nor the limit function, so a Limiter
+// that's only used through them can be made without them.
+func (l *Limiter) Acquire(key string) (ok bool) {
+	l.m.Lock()
+	defer l.m.Unlock()
+	l.limits[key]++
+	return l.limits[key] <= l.allowed
+}
+
+// Release stops counting a request that Acquire counted for key.
+func (l *Limiter) Release(key string) {
+	l.m.Lock()
+	defer l.m.Unlock()
+	l.limits[key]--
+	if l.limits[key] == 0 {
+		delete(l.limits, key)
+	}
 }

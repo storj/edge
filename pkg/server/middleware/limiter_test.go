@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zeebo/errs"
 	"golang.org/x/sync/errgroup"
 
 	"storj.io/common/grant"
@@ -119,6 +120,55 @@ func getCredentials(t *testing.T, includePublicProjectID bool) *Credentials {
 		credentials.PublicProjectID = testrand.UUID().String()
 	}
 	return &credentials
+}
+
+func TestLimiterAcquireRelease(t *testing.T) {
+	l := NewLimiter(1, nil, nil)
+
+	require.True(t, l.Acquire("a"))
+	require.False(t, l.Acquire("a"))
+	// Keys are limited separately.
+	require.True(t, l.Acquire("b"))
+
+	// The request that was turned away still counts until it's released.
+	l.Release("a")
+	require.False(t, l.Acquire("a"))
+	l.Release("a")
+	l.Release("a")
+	require.True(t, l.Acquire("a"))
+
+	l.Release("a")
+	l.Release("b")
+	require.Empty(t, l.limits)
+}
+
+func TestLimitWithoutKey(t *testing.T) {
+	l := NewLimiter(1,
+		func(r *http.Request) (string, error) { return "", errs.New("no key") },
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTooManyRequests) },
+	)
+
+	// Requests without a key share one limit, so a second one is turned away while the first
+	// is handled.
+	var inner int
+	handler := l.Limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		l.Limit(http.HandlerFunc(noopHandler)).ServeHTTP(rec, r)
+		inner = rec.Code
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusTooManyRequests, inner)
+	require.Empty(t, l.limits)
+}
+
+func TestLimitKeyMissingGrant(t *testing.T) {
+	for _, credentials := range []*Credentials{nil, {AccessKey: "accessKey"}} {
+		_, err := LimitKey(credentials)
+		require.True(t, ParseV4CredentialError.Has(err), err)
+	}
 }
 
 func simpleKeyFunc(r *http.Request) (string, error) {
