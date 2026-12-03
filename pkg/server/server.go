@@ -142,7 +142,11 @@ func New(config Config, log *zap.Logger, corsAllowedOrigins []string,
 	}
 
 	if config.NewAPI {
-		if err := registerAPI(log, r, layer, dedupedDomains, corsAllowedOrigins, concurrentAllowed); err != nil {
+		if err := registerAPI(log, r, layer, authClient, apiConfig{
+			Domains:            dedupedDomains,
+			CORSAllowedOrigins: corsAllowedOrigins,
+			ConcurrentAllowed:  concurrentAllowed,
+		}); err != nil {
 			return nil, err
 		}
 	} else {
@@ -167,7 +171,11 @@ func New(config Config, log *zap.Logger, corsAllowedOrigins []string,
 		r.Use(middleware.TraceHost(traceHostRegex))
 	}
 	r.Use(middleware.NewMetrics("gmt"))
-	r.Use(middleware.AccessKey(authClient, log))
+	if config.NewAPI {
+		r.Use(withAPIRequest)
+	} else {
+		r.Use(middleware.AccessKey(authClient, log))
+	}
 	r.Use(middleware.CollectEvent)
 	r.Use(middleware.AccessLog(log, processor, accessLogsConfigs))
 
