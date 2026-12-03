@@ -40,6 +40,12 @@ func CollectEvent(h http.Handler) http.Handler {
 				}
 			}
 
+			gl, r := withRequestLog(r)
+
+			h.ServeHTTP(w, r)
+
+			// The credentials are read after the request, so they include what the handler
+			// filled in place. See WithCredentials.
 			var macHead, encKeyHash, satelliteAddress, publicProjectID string
 			credentials := GetAccess(r.Context())
 			if credentials != nil {
@@ -57,10 +63,6 @@ func CollectEvent(h http.Handler) http.Handler {
 				}
 				publicProjectID = credentials.PublicProjectID
 			}
-
-			gl, r := withRequestLog(r)
-
-			h.ServeHTTP(w, r)
 
 			if !rw.WroteHeader() {
 				rw.WriteHeader(http.StatusOK)

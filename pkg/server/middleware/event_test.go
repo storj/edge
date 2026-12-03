@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"storj.io/edge/pkg/authclient"
 	"storj.io/eventkit"
 	"storj.io/eventkit/pb"
 )
@@ -60,4 +61,19 @@ func TestCollectEventErrorCode(t *testing.T) {
 	code, ok := recorder.tag("gmt", "error-code")
 	require.True(t, ok)
 	require.Equal(t, "SlowDown", code)
+}
+
+func TestCollectEventCredentialsFilledInPlace(t *testing.T) {
+	var recorder eventRecorder
+	eventkit.DefaultRegistry.AddDestination(&recorder)
+
+	handler := CollectEvent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*GetAccess(r.Context()) = Credentials{AuthServiceResponse: authclient.AuthServiceResponse{PublicProjectID: "project"}}
+	}))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bucket/key", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), r.WithContext(WithCredentials(r.Context(), new(Credentials))))
+
+	projectID, ok := recorder.tag("gmt", "public-project-id")
+	require.True(t, ok)
+	require.Equal(t, "project", projectID)
 }

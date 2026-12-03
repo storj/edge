@@ -90,20 +90,28 @@ func AccessKey(authClient *authclient.AuthClient, log *zap.Logger) mux.Middlewar
 				cmd.WriteErrorResponse(ctx, w, apiError, r.URL, false)
 				return
 			}
-			var creds Credentials
-			authResponse, err := authClient.ResolveWithCache(ctx, accessKeyID, httpserver.ClientIP(r))
-			if err != nil {
-				logError(log, err)
-				creds.Error = err
-				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, credentialsCV{}, &creds)))
-				return
-			}
-
-			// return a new context that contains the access grant
-			credentials := Credentials{AccessKey: accessKeyID, AuthServiceResponse: authResponse, Error: err}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, credentialsCV{}, &credentials)))
+			credentials := ResolveCredentials(ctx, log, authClient, accessKeyID, httpserver.ClientIP(r))
+			next.ServeHTTP(w, r.WithContext(WithCredentials(ctx, &credentials)))
 		})
 	}
+}
+
+// ResolveCredentials resolves accessKeyID with authClient. A failure is logged and returned in
+// Error, with AccessKey left empty.
+func ResolveCredentials(ctx context.Context, log *zap.Logger, authClient *authclient.AuthClient, accessKeyID, clientIP string) Credentials {
+	authResponse, err := authClient.ResolveWithCache(ctx, accessKeyID, clientIP)
+	if err != nil {
+		logError(log, err)
+		return Credentials{Error: err}
+	}
+	return Credentials{AccessKey: accessKeyID, AuthServiceResponse: authResponse}
+}
+
+// WithCredentials returns ctx with credentials for GetAccess to return. Middleware can't see a
+// context the handler makes, so for it to see credentials that the handler resolves, it puts
+// empty credentials in ctx and the handler fills them in place.
+func WithCredentials(ctx context.Context, credentials *Credentials) context.Context {
+	return context.WithValue(ctx, credentialsCV{}, credentials)
 }
 
 func logError(log *zap.Logger, err error) {
