@@ -318,6 +318,10 @@ func ParseV4FromHeader(r *http.Request) (_ *V4, err error) {
 		kvs = kvs[len(fields[0]):]
 	}
 
+	if v4.Credential == nil || v4.Signature == "" || len(v4.SignedHeaders) == 0 {
+		return nil, ParseV4FromHeaderError.Wrap(errMissingFields.New("expected Credential, SignedHeaders, and Signature"))
+	}
+
 	mon.Counter("auth",
 		monkit.NewSeriesTag("version", "4"),
 		monkit.NewSeriesTag("type", "header")).Inc(1)

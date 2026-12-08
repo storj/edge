@@ -61,6 +61,49 @@ func TestParseV4Credentials(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestParseV4FromHeader(t *testing.T) {
+	const (
+		date       = "20260101T000000Z"
+		credential = "jwaohtj3dhixxfpzhwj522x7z3pb/20260101/us-west-2/s3/aws4_request"
+	)
+
+	for _, tc := range []struct {
+		name          string
+		authorization string
+	}{
+		{name: "missing credential", authorization: "AWS4-HMAC-SHA256 SignedHeaders=host;x-amz-date, Signature=abc"},
+		{name: "missing signed headers", authorization: "AWS4-HMAC-SHA256 Credential=" + credential + ", Signature=abc"},
+		{name: "missing signature", authorization: "AWS4-HMAC-SHA256 Credential=" + credential + ", SignedHeaders=host;x-amz-date"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Set("Authorization", tc.authorization)
+			r.Header.Set("X-Amz-Date", date)
+
+			_, err := ParseV4FromHeader(r)
+			require.Error(t, err)
+
+			// The access key is looked up before the signature is verified, so
+			// the incomplete header must be answered with the parse error
+			// rather than dereferenced.
+			_, err = GetAccessKeyID(r)
+			require.Error(t, err)
+		})
+	}
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+credential+", SignedHeaders=host;x-amz-date, Signature=abc")
+	r.Header.Set("X-Amz-Date", date)
+
+	v4, err := ParseV4FromHeader(r)
+	require.NoError(t, err)
+	require.Equal(t, "jwaohtj3dhixxfpzhwj522x7z3pb", v4.Credential.AccessKeyID)
+
+	accessKeyID, err := GetAccessKeyID(r)
+	require.NoError(t, err)
+	require.Equal(t, "jwaohtj3dhixxfpzhwj522x7z3pb", accessKeyID)
+}
+
 func TestV4MultipartCredentials(t *testing.T) {
 	ctx := testcontext.New(t)
 	defer ctx.Cleanup()
@@ -197,7 +240,7 @@ func TestAuthResponseErrorLogging(t *testing.T) {
 
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "", nil)
 			require.NoError(t, err)
-			req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=jwaohtj3dhixxfpzhwj522x7z3pb/20211026/us-east-1/s3/aws4_request, Signature=test")
+			req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=jwaohtj3dhixxfpzhwj522x7z3pb/20211026/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=test")
 			req.Header.Set("X-Amz-Date", "20211026T233405Z")
 
 			authService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
