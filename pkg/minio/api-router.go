@@ -29,7 +29,7 @@ func RegisterAPIRouter(router *mux.Router, layer *gw.MultiTenancyLayer, domainNa
 			err := cmd.APIError{
 				Code:           "SlowDown",                 // necessary to return a RetryAfter header
 				HTTPStatusCode: http.StatusTooManyRequests, // Minio's ErrSlowDown yields a 503, but 429 seems clearer
-				Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per credential", concurrentAllowed),
+				Description:    fmt.Sprintf("Only %d concurrent uploads or downloads are allowed per project", concurrentAllowed),
 			}
 			cmd.WriteErrorResponse(r.Context(), w, err, r.URL, false)
 		},
