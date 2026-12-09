@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 
@@ -45,10 +46,10 @@ func (e *memoryExporter) collected() []sdklog.Record {
 }
 
 // attrs collects the attributes of a record into a map for easier assertions.
-func attrs(record sdklog.Record) map[string]otellog.Value {
-	out := make(map[string]otellog.Value)
-	record.WalkAttributes(func(kv otellog.KeyValue) bool {
-		out[kv.Key] = kv.Value
+func attrs(record sdklog.Record) map[string]attribute.Value {
+	out := make(map[string]attribute.Value)
+	record.WalkAttributes(func(kv attribute.KeyValue) bool {
+		out[string(kv.Key)] = kv.Value
 		return true
 	})
 	return out
@@ -92,7 +93,7 @@ func TestDestinationSubmit(t *testing.T) {
 	require.Equal(t, "test-bucket", got["bucket"].AsString())
 	require.Equal(t, int64(1024), got["size"].AsInt64())
 	require.InDelta(t, 0.5, got["ratio"].AsFloat64(), 1e-9)
-	require.Equal(t, []byte{1, 2, 3}, got["checksum"].AsBytes())
+	require.Equal(t, []byte{1, 2, 3}, got["checksum"].AsByteSlice())
 	require.True(t, got["cached"].AsBool())
 	require.Equal(t, int64(3*time.Second), got["elapsed"].AsInt64())
 	require.Equal(t, timestamp.UnixNano(), got["started"].AsInt64())
@@ -138,7 +139,7 @@ func TestDestinationSubmitNilTimestamp(t *testing.T) {
 
 	records := exporter.collected()
 	require.Len(t, records, 1)
-	require.Equal(t, otellog.KindEmpty, attrs(records[0])["started"].Kind())
+	require.Equal(t, attribute.EMPTY, attrs(records[0])["started"].Type())
 }
 
 func TestDestinationSubmitMultiple(t *testing.T) {
